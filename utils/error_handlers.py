@@ -47,3 +47,11 @@ def register_error_handlers(app):
             'error': 'Forbidden',
             'message': 'You do not have permission to perform this action.'
         }), 403
+    
+    # Rate limit error handler
+    @app.errorhandler(429)
+    def handle_rate_limit(e):
+        return jsonify({
+            'error': 'Rate limit exceeded',
+            'message': 'Too many requests. Please try again later.'
+        }), 429

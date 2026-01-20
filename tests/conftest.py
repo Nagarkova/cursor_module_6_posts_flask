@@ -2,7 +2,7 @@ import pytest
 from app import create_app
 from config import Config
 from extensions import db
-from models import User, Post, Category, Comment
+from models import User, Post, Category, Comment, Ticket, TicketComment, TicketAttachment, TicketHistory
 from utils.cache import cache_manager
 import os
 
@@ -130,6 +130,105 @@ def test_comment(db_session, test_user, test_post):
         author_id=test_user.id,
         post_id=test_post.id,
         is_approved=True
+    )
+    db_session.add(comment)
+    db_session.commit()
+    return comment
+
+
+@pytest.fixture
+def test_agent(db_session):
+    """Create a test agent user"""
+    agent = User(
+        username='agent1',
+        email='agent@example.com',
+        role='agent'
+    )
+    agent.set_password('agentpass123')
+    db_session.add(agent)
+    db_session.commit()
+    return agent
+
+
+@pytest.fixture
+def test_admin(db_session):
+    """Create a test admin user"""
+    admin = User(
+        username='admin1',
+        email='admin@example.com',
+        role='admin'
+    )
+    admin.set_password('adminpass123')
+    db_session.add(admin)
+    db_session.commit()
+    return admin
+
+
+@pytest.fixture
+def agent_headers(client, test_agent):
+    """Get authentication headers for agent"""
+    response = client.post('/api/auth/login', json={
+        'email': 'agent@example.com',
+        'password': 'agentpass123'
+    })
+    token = response.json['access_token']
+    return {'Authorization': f'Bearer {token}'}
+
+
+@pytest.fixture
+def admin_headers(client, test_admin):
+    """Get authentication headers for admin"""
+    response = client.post('/api/auth/login', json={
+        'email': 'admin@example.com',
+        'password': 'adminpass123'
+    })
+    token = response.json['access_token']
+    return {'Authorization': f'Bearer {token}'}
+
+
+@pytest.fixture
+def test_ticket(db_session, test_user):
+    """Create a test ticket"""
+    ticket = Ticket(
+        ticket_number='TKT-20240101-ABC123',
+        subject='Test Ticket',
+        description='This is a test ticket description',
+        priority='Medium',
+        category='Technical',
+        status='Open',
+        creator_id=test_user.id
+    )
+    db_session.add(ticket)
+    db_session.commit()
+    return ticket
+
+
+@pytest.fixture
+def test_ticket_assigned(db_session, test_user, test_agent):
+    """Create a test ticket assigned to agent"""
+    ticket = Ticket(
+        ticket_number='TKT-20240101-ABC124',
+        subject='Assigned Ticket',
+        description='This ticket is assigned',
+        priority='High',
+        category='Billing',
+        status='In Progress',
+        creator_id=test_user.id,
+        assigned_agent_id=test_agent.id
+    )
+    db_session.add(ticket)
+    db_session.commit()
+    return ticket
+
+
+@pytest.fixture
+def test_ticket_comment(db_session, test_user, test_ticket):
+    """Create a test ticket comment"""
+    comment = TicketComment(
+        content='This is a test ticket comment',
+        ticket_id=test_ticket.id,
+        author_id=test_user.id,
+        is_internal=False
     )
     db_session.add(comment)
     db_session.commit()

@@ -10,6 +10,7 @@ from schemas import (
     ticket_comment_schema, ticket_comments_schema, ticket_comment_create_schema,
     ticket_attachment_schema, ticket_histories_schema
 )
+from utils.security import sanitize_user_input, sanitize_html, sanitize_filename
 from datetime import datetime
 import os
 import uuid
@@ -98,7 +99,14 @@ def create_ticket():
         description: Validation error
     """
     try:
-        data = ticket_create_schema.load(request.json)
+        # Sanitize user input to prevent XSS
+        raw_data = request.json or {}
+        sanitized_data = sanitize_user_input(raw_data, fields=['subject', 'description'])
+        # Sanitize HTML content
+        if 'description' in sanitized_data:
+            sanitized_data['description'] = sanitize_html(sanitized_data['description'])
+        
+        data = ticket_create_schema.load(sanitized_data)
     except ValidationError as err:
         return jsonify({'error': 'Validation error', 'messages': err.messages}), 400
     
@@ -480,7 +488,14 @@ def add_comment(ticket_id):
         return jsonify({'error': 'Not authorized to comment on this ticket'}), 403
     
     try:
-        data = ticket_comment_create_schema.load(request.json)
+        # Sanitize user input
+        raw_data = request.json or {}
+        sanitized_data = sanitize_user_input(raw_data, fields=['content'])
+        # Sanitize HTML content
+        if 'content' in sanitized_data:
+            sanitized_data['content'] = sanitize_html(sanitized_data['content'])
+        
+        data = ticket_comment_create_schema.load(sanitized_data)
     except ValidationError as err:
         return jsonify({'error': 'Validation error', 'messages': err.messages}), 400
     
@@ -618,8 +633,9 @@ def upload_attachment(ticket_id):
             'message': f'Maximum file size is {MAX_FILE_SIZE / (1024*1024)}MB'
         }), 400
     
-    # Save file
+    # Sanitize and save file
     filename = secure_filename(file.filename)
+    filename = sanitize_filename(filename)  # Additional sanitization
     unique_filename = f"{uuid.uuid4()}_{filename}"
     file_path = os.path.join(UPLOAD_FOLDER, unique_filename)
     file.save(file_path)

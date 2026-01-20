@@ -2,6 +2,8 @@ from flask import Flask
 from flask_cors import CORS
 from flask_migrate import Migrate
 from flask_jwt_extended import JWTManager
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
 from flasgger import Swagger
 from dotenv import load_dotenv
 import os
@@ -20,17 +22,57 @@ from utils.cache import cache_manager
 
 load_dotenv()
 
+# Initialize rate limiter
+limiter = Limiter(
+    app=None,  # Will be initialized later
+    key_func=get_remote_address,
+    default_limits=[Config.RATELIMIT_DEFAULT],
+    storage_uri=Config.RATELIMIT_STORAGE_URL,
+    strategy=Config.RATELIMIT_STRATEGY,
+    enabled=Config.RATELIMIT_ENABLED
+)
+
 def create_app(config_class=Config):
     app = Flask(__name__)
     app.config.from_object(config_class)
     
     # Initialize extensions
+    # Database connection pooling is configured via SQLALCHEMY_ENGINE_OPTIONS in config
     db.init_app(app)
     ma.init_app(app)
     CORS(app)
     JWTManager(app)
     Migrate(app, db)
     cache_manager.init_app(app)
+    
+    # Initialize rate limiter
+    limiter.init_app(app)
+    
+    # Security headers
+    @app.after_request
+    def set_security_headers(response):
+        """Set security headers for all responses"""
+        # XSS Protection
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['X-Frame-Options'] = 'DENY'
+        response.headers['X-XSS-Protection'] = '1; mode=block'
+        
+        # Content Security Policy
+        response.headers['Content-Security-Policy'] = (
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data: https:; "
+            "font-src 'self' data:; "
+            "connect-src 'self'; "
+            "frame-ancestors 'none'"
+        )
+        
+        # HTTPS enforcement in production
+        if app.config.get('PREFERRED_URL_SCHEME') == 'https':
+            response.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'
+        
+        return response
     
     # Initialize Swagger
     swagger_config = {
@@ -82,6 +124,11 @@ def create_app(config_class=Config):
     app.register_blueprint(categories_bp, url_prefix='/api/categories')
     app.register_blueprint(search_bp, url_prefix='/api/search')
     app.register_blueprint(tickets_bp, url_prefix='/api/tickets')
+    
+    # Apply rate limiting to specific routes after blueprints are registered
+    from config import Config
+    # Rate limits are configured via Flask-Limiter decorators
+    # The limiter instance is shared across the app
     
     # Create tables
     with app.app_context():

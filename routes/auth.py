@@ -1,11 +1,18 @@
-from flask import Blueprint, request, jsonify
-from flask_jwt_extended import create_access_token, jwt_required, get_jwt_identity
+from flask import Blueprint, request, jsonify, current_app
+from flask_jwt_extended import create_access_token, jwt_required, get_jwt_identity, create_refresh_token
 from marshmallow import ValidationError
 from extensions import db
 from models import User
 from schemas import user_register_schema, user_login_schema, user_schema
+from utils.security import sanitize_user_input
+from config import Config
 
 auth_bp = Blueprint('auth', __name__)
+
+
+def get_limiter():
+    """Get limiter instance from app context"""
+    return current_app.extensions.get('limiter')
 
 @auth_bp.route('/register', methods=['POST'])
 def register():
@@ -40,7 +47,10 @@ def register():
         description: Validation error or user already exists
     """
     try:
-        data = user_register_schema.load(request.json)
+        # Sanitize user input
+        raw_data = request.json or {}
+        sanitized_data = sanitize_user_input(raw_data, fields=['username', 'email'])
+        data = user_register_schema.load(sanitized_data)
     except ValidationError as err:
         return jsonify({'error': 'Validation error', 'messages': err.messages}), 400
     
@@ -99,7 +109,10 @@ def login():
         description: Invalid credentials
     """
     try:
-        data = user_login_schema.load(request.json)
+        # Sanitize user input
+        raw_data = request.json or {}
+        sanitized_data = sanitize_user_input(raw_data, fields=['email'])
+        data = user_login_schema.load(sanitized_data)
     except ValidationError as err:
         return jsonify({'error': 'Validation error', 'messages': err.messages}), 400
     
@@ -109,14 +122,41 @@ def login():
         if not user.is_active:
             return jsonify({'error': 'Account is inactive'}), 403
         
+        # Create access token with expiration
         access_token = create_access_token(identity=user.id)
+        refresh_token = create_refresh_token(identity=user.id)
+        
         return jsonify({
             'message': 'Login successful',
             'access_token': access_token,
+            'refresh_token': refresh_token,
             'user': user_schema.dump(user)
         }), 200
     
     return jsonify({'error': 'Invalid email or password'}), 401
+
+
+@auth_bp.route('/refresh', methods=['POST'])
+@jwt_required(refresh=True)
+def refresh():
+    """
+    Refresh access token using refresh token
+    ---
+    tags:
+      - Authentication
+    security:
+      - Bearer: []
+    responses:
+      200:
+        description: Token refreshed successfully
+      401:
+        description: Invalid refresh token
+    """
+    user_id = get_jwt_identity()
+    new_access_token = create_access_token(identity=user_id)
+    return jsonify({
+        'access_token': new_access_token
+    }), 200
 
 
 @auth_bp.route('/me', methods=['GET'])

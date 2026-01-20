@@ -10,6 +10,7 @@ from schemas import (
     comment_create_schema
 )
 from utils.cache import cache_manager, invalidate_post_cache
+from utils.security import sanitize_user_input, sanitize_html
 import re
 from datetime import datetime
 
@@ -208,7 +209,16 @@ def create_post():
         description: Validation error
     """
     try:
-        data = post_create_schema.load(request.json)
+        # Sanitize user input to prevent XSS
+        raw_data = request.json or {}
+        sanitized_data = sanitize_user_input(raw_data, fields=['title', 'content', 'excerpt'])
+        # Sanitize HTML content
+        if 'content' in sanitized_data:
+            sanitized_data['content'] = sanitize_html(sanitized_data['content'])
+        if 'excerpt' in sanitized_data and sanitized_data['excerpt']:
+            sanitized_data['excerpt'] = sanitize_html(sanitized_data['excerpt'])
+        
+        data = post_create_schema.load(sanitized_data)
     except ValidationError as err:
         return jsonify({'error': 'Validation error', 'messages': err.messages}), 400
     
